@@ -1,0 +1,7 @@
+name = "seurat_sharding"
+version = "0.1.0"
+defaultTargets = ["SeuratSharding"]
+moreLeanArgs = ["-DwarningAsError=true"]
+
+[[lean_lib]]
+name = "SeuratSharding"
