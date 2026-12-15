@@ -28,12 +28,24 @@ The audit checks the
 imported project constants (including private declarations) against Lean's ordinary axioms: propext,
 Classical.choice and Quot.sound. It does not require every theorem to use them.
 
-Optional empirical comparison, with the modified Seurat working tree, its
-compiled native library, pkgload, devtools and package dependencies available:
+### Optional R checks
+
+Use [Seurat commit `e8dfbdcc`](https://github.com/hyein-cbio/seurat/commit/e8dfbdcc227b84994b8e98991c888e6b77087dfc),
+not its upstream parent `2fee3a4e`. The pinned revision provides both
+[`SubtractAnchorPairs` and `JoinIntegrationShards`](https://github.com/hyein-cbio/seurat/blob/e8dfbdcc227b84994b8e98991c888e6b77087dfc/R/integration.R#L4421-L4490).
+
+From this repository's root, with Git, R, a working R package build toolchain,
+Seurat's dependencies, pkgbuild, pkgload and devtools installed, fetch the
+exact source and compile its native library before running the checks:
 
 ```sh
-Rscript verification/compare.R /absolute/path/to/seurat
-Rscript verification/benchmark.R /absolute/path/to/seurat
+src=$(mktemp -d)
+git -C "$src" init -q
+git -C "$src" fetch --depth=1 https://github.com/hyein-cbio/seurat.git e8dfbdcc227b84994b8e98991c888e6b77087dfc
+git -C "$src" checkout --detach FETCH_HEAD
+Rscript -e 'pkgbuild::compile_dll(commandArgs(TRUE)[1], compile_attributes = FALSE)' "$src"
+Rscript verification/compare.R "$src"
+Rscript verification/benchmark.R "$src"
 ```
 
 This loads source, not an installed copy. The synthetic dimensions test uses
