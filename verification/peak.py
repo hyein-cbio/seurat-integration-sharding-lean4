@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import platform
+import signal
 import sys
 import tempfile
 
@@ -22,19 +23,46 @@ def estimate(n, p, stored, width):
             + 1024 * (n + p) + 4096 * math.ceil(p / width))
 
 
+def kill_and_reap(pid):
+    # wait4 may already have reaped the child when Python handles the signal.
+    # Check ownership first, and reap even if the worker exits during cleanup.
+    try:
+        if os.waitpid(pid, os.WNOHANG)[0] == 0:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            os.waitpid(pid, 0)
+    except ChildProcessError:
+        pass
+
+
 def measure(argv, log):
     env = dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1",
                MKL_NUM_THREADS="1", VECLIB_MAXIMUM_THREADS="1", TZ="UTC")
     actions = [(os.POSIX_SPAWN_OPEN, 1, str(log), os.O_WRONLY | os.O_CREAT |
                 os.O_TRUNC, 0o600)]
-    pid = os.posix_spawnp("Rscript", argv, env, file_actions=actions)
-    _, status, usage = os.wait4(pid, 0)
-    rss = usage.ru_maxrss * (1024 if sys.platform == "linux" else 1)
-    if status or rss <= 0:
-        raise RuntimeError(f"worker wait status {status}, RSS {rss}")
+    # Defer cancellation until we own the PID, but don't mask it in R.
+    signals = {signal.SIGINT, signal.SIGTERM}
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, signals)
+    pid = None
+    try:
+        pid = os.posix_spawnp(argv[0], argv, env, file_actions=actions, setsigmask=previous)
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+        _, status, usage = os.wait4(pid, 0)
+    except BaseException:
+        if pid is not None:
+            signal.pthread_sigmask(signal.SIG_BLOCK, signals)
+            kill_and_reap(pid)
+        raise
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+    return status, usage.ru_maxrss * (1024 if sys.platform == "linux" else 1)
+
+
+def read_result(log):
     elapsed, nnz, r, matrix = log.read_text().strip().split("\t")
-    return dict(peak_rss_bytes=rss, elapsed_s=float(elapsed), output_nnz=int(nnz),
-                R=r, Matrix=matrix)
+    return dict(elapsed_s=float(elapsed), output_nnz=int(nnz), R=r, Matrix=matrix)
 
 
 def equal(left, right):
@@ -107,7 +135,13 @@ def main():
                     argv = list(map(str, ["Rscript", "--vanilla", worker, source,
                                           n, p, stored, distinct, w, seed, dest]))
                     try:
-                        row.update(measure(argv, Path(tmp) / "stdout"))
+                        log = Path(tmp) / "stdout"
+                        status, rss = measure(argv, log)
+                        # Keep the OS peak even if the worker or its report failed.
+                        row["peak_rss_bytes"] = rss
+                        if status or rss <= 0:
+                            raise RuntimeError(f"worker wait status {status}, RSS {rss}")
+                        row.update(read_result(log))
                         row["status"] = "measured"
                         if not w:
                             have_reference = True
@@ -123,9 +157,17 @@ def main():
                 writer.writerow(row)
                 sys.stdout.flush()
                 if row.get("peak_rss_bytes", 0) > args.budget_mib * MIB:
-                    sys.exit("Observed RSS exceeded estimate-based budget; stopping")
+                    print("Observed RSS exceeded estimate-based budget; stopping", file=sys.stderr)
+                    return 1
     return int(failed)
 
 
+def terminate(signum, frame):
+    # Like SIGINT's KeyboardInterrupt, unwind the worker and temporary directory.
+    raise SystemExit(128 + signum)
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    signal.signal(signal.SIGTERM, terminate)
     sys.exit(main())

@@ -54,8 +54,11 @@ output, 128 bytes per active shard position for scratch, 1 KiB per row
 and feature for metadata, and 4 KiB per block. CSC payloads assume 8-byte
 values and 4-byte indices. These margins are heuristics, not empirical
 bounds. Rows over budget are skipped before spawning R. A measured overrun
-stops subsequent work. Use a machine with headroom or an external memory
-limit for hard enforcement. No estimate guarantees a particular RSS.
+stops subsequent work even if the worker fails or its report is malformed:
+the error row retains the peak from wait4. On SIGINT or SIGTERM the controller
+kills and reaps its active worker before removing temporary files. Use a machine
+with headroom or an external memory limit for hard enforcement. No estimate
+guarantees a particular RSS.
 
 The controller conservatively skips possible 32-bit output or triplet
 overflow even when sparse inputs might fit. For example, inspect the
