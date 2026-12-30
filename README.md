@@ -53,7 +53,12 @@ only two stored entries per operand. It exercises dispatch and reassembly, not
 a genuine multi-billion-triplet allocation. No cohort data is included.
 The assembly benchmark checks strict equality before profiling accumulated R
 allocations via Rprofmem and median elapsed time over five runs. This is not
-peak RSS. See [local results](docs/benchmark.md).
+peak RSS. See [assembly results](docs/benchmark.md).
+
+For process-level memory use, see the [peak RSS benchmark](docs/peak.md).
+It runs direct subtraction and forced sharding in separate R processes on
+Linux or macOS, then compares serialized outputs. The optional Python driver
+is independent of the Lean proofs and does not require a compiled Seurat build.
 
 ## What is proved
 
